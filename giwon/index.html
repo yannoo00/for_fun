@@ -717,6 +717,49 @@ function driveHand(P, side, hp, dt, t, tap) {
   R.thumb[1].quaternion.setFromAxisAngle(R.flexAxis, h.th * 0.6);
   R.thumb[2].quaternion.setFromAxisAngle(R.flexAxis, h.th * 0.85);
 }
+// ---------------------------------------------------------------- crowd: every person's parts merged into one skinned mesh per material
+// The joint hierarchy (J nodes + finger bones) stays as invisible bones; posing code is unchanged.
+// Per-person colours go into vertex colours so people share materials and the whole crowd draws in ~20 calls.
+const crowd = { bones: [], inv: [], groups: new Map() };
+const matSig = m => [m.type, m.map?.uuid, m.alphaMap?.uuid, m.bumpMap?.uuid, m.bumpScale, m.roughness, m.metalness, m.sheen, m.sheenRoughness,
+  m.sheenColor?.getHexString(), m.clearcoat, m.clearcoatRoughness, m.side, m.alphaTest, m.transparent].join('|');
+function crowdAdd(root, J, hands) {
+  root.updateMatrixWorld(true);
+  const local = [...Object.values(J), ...hands[1].bones, ...hands[-1].bones], idx = new Map();
+  for (const b of local) { idx.set(b, crowd.bones.length); crowd.bones.push(b); crowd.inv.push(b.matrixWorld.clone().invert()); }
+  const meshes = []; root.traverse(o => { if (o.isMesh) meshes.push(o); });
+  for (const m of meshes) {
+    const src = m.geometry, mat = m.material, col = mat.color || new THREE.Color(1, 1, 1), n = src.attributes.position.count;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', src.attributes.position.clone()); g.setAttribute('normal', src.attributes.normal.clone());
+    g.setAttribute('uv', src.attributes.uv ? src.attributes.uv.clone() : new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+    g.setIndex(src.index ? Array.from(src.index.array) : [...Array(n).keys()]);
+    const vc = mat.vertexColors && src.attributes.color, c = new Float32Array(n * 3), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    const hs = m.isSkinnedMesh ? (m === hands[1].mesh ? hands[1] : hands[-1]) : null, bi = hs ? 0 : idx.get(m.parent);
+    for (let i = 0; i < n; i++) {
+      c[i * 3] = col.r * (vc ? vc.getX(i) : 1); c[i * 3 + 1] = col.g * (vc ? vc.getY(i) : 1); c[i * 3 + 2] = col.b * (vc ? vc.getZ(i) : 1);
+      if (hs) for (let k = 0; k < 4; k++) { si[i * 4 + k] = idx.get(hs.bones[src.attributes.skinIndex.getComponent(i, k)]); sw[i * 4 + k] = src.attributes.skinWeight.getComponent(i, k); }
+      else { si[i * 4] = bi; sw[i * 4] = 1; }
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    g.applyMatrix4(m.matrixWorld); // bind pose in world space (root is at the origin while building)
+    const k = matSig(mat); if (!crowd.groups.has(k)) crowd.groups.set(k, { mat, geos: [], shadow: false });
+    const grp = crowd.groups.get(k); grp.geos.push(g); grp.shadow ||= m.castShadow;
+    m.parent.remove(m);
+  }
+}
+function crowdBuild() {
+  const skel = new THREE.Skeleton(crowd.bones, crowd.inv), meshes = [];
+  for (const { mat, geos, shadow } of crowd.groups.values()) {
+    const g = mergeGeometries(geos, false); geos.forEach(x => x.dispose());
+    const sm = mat.clone(); sm.vertexColors = true; sm.color?.set(1, 1, 1);
+    const mesh = new THREE.SkinnedMesh(g, sm); mesh.frustumCulled = false; mesh.castShadow = shadow; mesh.receiveShadow = true;
+    scene.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skel, new THREE.Matrix4()); meshes.push(mesh);
+  }
+  crowd.groups.clear();
+  return meshes;
+}
 function makePerson(o) {
   const vm = VM[o.v], skin = vm.skin, face = vm.face;
   const top = fabric(o.top, o.sheen || '#ffffff'), pants = fabric(o.pants, '#b8b8c0');
@@ -766,9 +809,7 @@ function makePerson(o) {
     const an = node('an' + s, kn, 0, -0.43, 0);
     M(G.shoe, shoeMats[o.shoe || 0], an, [0, -0.033, 0.05]);
   }
-  for (const k in J) bake(J[k]);
-  root.updateMatrixWorld(true);
-  for (const s of [1, -1]) hands[s].mesh.bind(new THREE.Skeleton(hands[s].bones));
+  crowdAdd(root, J, hands);
   scene.add(root);
   return { root, j: J, seed: o.seed ?? Math.random() * 6, isPlayer: !!o.isPlayer, alive: true,
     mode: 'stand', s: 0, seat: null, pos: V(), yaw: 0, vel: V(), amp: 0, phase: 0, tr: null, anim: null,
@@ -797,6 +838,7 @@ seatPerson(player, HOME_T.seats[0]); seatPerson(opp, HOME_T.seats[1]);
 for (const s of seats) if (!s.occ) { if (people.length % 6 === 0) await step(`사람을 만드는 중… ${people.length}/38`); const P = makePerson(randomPerson(pr)); seatPerson(P, s); people.push(P); npcs.push(P); }
 const specSpots = [[XS[0] + 0.75, ZS[1]], [XS[2] - 0.75, ZS[0]], [XS[3] + 0.7, ZS[2]], [XS[1] - 0.75, ZS[3]], [XS[2] + 0.75, ZS[2]], [XS[0] - 0.7, ZS[3]]];
 for (const [x, z] of specSpots) { const P = makePerson(randomPerson(pr)); P.pos.set(x, 0, z + (pr() - 0.5) * 0.3); const tn = tables.reduce((a, b) => a.c.distanceTo(P.pos) < b.c.distanceTo(P.pos) ? a : b); P.yaw = Math.atan2(tn.c.x - P.pos.x, tn.c.z - P.pos.z); people.push(P); npcs.push(P); }
+crowdBuild();
 for (const P of npcs) { P.oblivious = Math.random() < 0.15; P.home = { seat: P.seat, pos: P.pos.clone(), yaw: P.yaw }; P.flee.speed = 2.4 + Math.random() * 1.4; }
 const TOTAL = npcs.length;
 
