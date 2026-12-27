@@ -43,6 +43,13 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #load p{margin:0;font-size:16px;color:#d9cdbd;text-align:center}
 #load small{display:block;margin-top:6px;color:#8d8172;text-align:center}
 @media(max-width:700px){#help ul{display:none}}
+#fade{position:fixed;inset:0;background:#050403;opacity:0;pointer-events:none;transition:opacity .5s;display:grid;place-items:center;z-index:4}
+#fade.on{opacity:1}
+#fade b{font-size:34px;font-weight:800;letter-spacing:2px;color:#f3ece2}
+#dmg{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 50%,transparent 40%,rgba(200,24,12,.6) 100%);opacity:0;transition:opacity .35s}
+.hp{color:#ff5a4a;letter-spacing:2px;font-size:18px}.hp i{color:rgba(255,255,255,.18);font-style:normal}
+#end .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#godown{background:#3a2c55;color:#fff}
 /* touch controls */
 body.touch{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body.touch #help ul{display:none}
@@ -70,6 +77,7 @@ body.touch #joy{display:block}
     <li>서 있을 때: 마우스로 조준</li>
     <li>왼쪽 클릭 바둑알 한 발 · 오른쪽 클릭 남은 알 일제 발사</li>
     <li><kbd>E</kbd> 상호작용: 일어나기 / 자리에 앉기 · <kbd>Esc</kbd> 마우스 풀기</li>
+    <li>계단 앞에서 <kbd>E</kbd>: 지하로 내려가기 (지하 10층까지, 적이 바둑알을 쏴요)</li>
   </ul>
 </div>
 <div id="status" class="panel"></div>
@@ -80,7 +88,9 @@ body.touch #joy{display:block}
 <div id="joy" aria-label="이동"><i></i></div>
 <button id="tbV" class="tb" aria-label="일제 발사">일제<br>발사</button>
 <button id="tbE" class="tb">일어나기</button>
-<div id="end" class="panel"><h2>기원이 조용해졌어요</h2><p id="endstats"></p><button id="again">다시 하기</button></div>
+<div id="dmg"></div>
+<div id="fade"><b id="fadelabel"></b></div>
+<div id="end" class="panel"><h2 id="endtitle">기원이 조용해졌어요</h2><p id="endstats"></p><div class="row"><button id="again">다시 하기</button><button id="godown">지하로 내려가기</button></div></div>
 <div id="load"><div><p id="loadmsg">기원 문을 여는 중…</p><small>질감과 사람 서른여덟 명을 직접 만들고 있어요</small></div></div>
 
 <script type="importmap">
@@ -442,12 +452,14 @@ const stoneMat = c => c === 1 ? mats.black : mats.white;
 
 // ================================================================ HALL
 await step('기원을 짓는 중…');
+const hallStart = scene.children.length, DX = 3.6, DW = 1.2, DH = 2.2; // stair door in the -Z wall
 const stat = new THREE.Group(); scene.add(stat);
-const floor = M(new THREE.PlaneGeometry(RX * 2, RZ * 2), mats.floor, scene, [0, 0, 0], [-Math.PI / 2, 0, 0]); floor.castShadow = false;
+const hallFloor = M(new THREE.PlaneGeometry(RX * 2, RZ * 2), mats.floor, scene, [0, 0, 0], [-Math.PI / 2, 0, 0]); hallFloor.castShadow = false;
 const ceil = M(new THREE.BoxGeometry(RX * 2 + 1, 0.1, RZ * 2 + 1), mats.ceil, scene, [0, RH + 0.05, 0]); ceil.castShadow = false;
 const wallBox = (w, h, d, x, y, z) => M(new THREE.BoxGeometry(w, h, d), mats.wall, stat, [x, y, z]);
 wallBox(RX * 2 + T * 2, RH, T, 0, RH / 2, RZ + T / 2);
-wallBox(RX * 2 + T * 2, RH, T, 0, RH / 2, -RZ - T / 2);
+{ const xl = -RX - T, xr = RX + T, a = DX - DW / 2, b = DX + DW / 2; // -Z wall with the stair doorway
+  wallBox(a - xl, RH, T, (xl + a) / 2, RH / 2, -RZ - T / 2); wallBox(xr - b, RH, T, (b + xr) / 2, RH / 2, -RZ - T / 2); wallBox(DW, RH - DH, T, DX, (DH + RH) / 2, -RZ - T / 2); }
 wallBox(T, RH, RZ * 2, RX + T / 2, RH / 2, 0);
 // window wall
 const WX = -RX - T / 2, W0 = 0.9, W1 = 2.35, WIN = [-4.2, 0, 4.2], WH = 0.95;
@@ -514,14 +526,15 @@ function plant(x, z, seed) {
 plant(-RX + 0.45, RZ - 0.45, 12); plant(RX - 0.45, RZ - 0.45, 13); plant(RX - 0.45, -RZ + 0.45, 14);
 
 // lights
-scene.add(new THREE.HemisphereLight('#fff6ea', '#5e4a3b', 0.45));
+const hemi = new THREE.HemisphereLight('#fff6ea', '#5e4a3b', 0.45); scene.add(hemi);
 const key = new THREE.DirectionalLight('#fff2df', 2.1);
 key.position.set(2.5, 12, 1.8); key.target.position.set(0, 0, 0);
 key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
 Object.assign(key.shadow.camera, { left: -8.5, right: 8.5, top: 8.5, bottom: -8.5, near: 4, far: 20 });
 key.shadow.bias = -0.0004; key.shadow.normalBias = 0.025; key.shadow.radius = 3;
 scene.add(key, key.target);
-for (const z of [-3.6, 3.6]) { const l = new THREE.RectAreaLight('#fff1dc', 2.4, 9, 3.6); l.position.set(0, RH - 0.06, z); l.lookAt(0, 0, z); scene.add(l); }
+const rects = [];
+for (const z of [-3.6, 3.6]) { const l = new THREE.RectAreaLight('#fff1dc', 2.4, 9, 3.6); l.position.set(0, RH - 0.06, z); l.lookAt(0, 0, z); scene.add(l); rects.push(l); }
 const winL = new THREE.RectAreaLight('#dfe8ff', 2.2, RZ * 1.8, W1 - W0); winL.position.set(-RX + 0.05, (W0 + W1) / 2, 0); winL.lookAt(0, (W0 + W1) / 2, 0); scene.add(winL);
 
 // ================================================================ TABLES
@@ -578,6 +591,7 @@ for (const z of ZS) for (const x of XS) {
   tables.push(t);
 }
 bake(stat);
+const hallObjs = scene.children.slice(hallStart).filter(o => !o.isLight);
 const HOME_T = tables[1];
 const pointT = (t, i, j) => V(t.c.x + (i - 9) * GX, BOARD_Y + SY, t.c.z + (j - 9) * GZ);
 const OFF = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [2, 0], [0, 2], [-2, 0], [0, -2], [2, 1], [1, 2], [-2, 1], [-1, 2], [2, -1], [1, -2], [-2, -1], [-1, -2]];
@@ -838,15 +852,27 @@ seatPerson(player, HOME_T.seats[0]); seatPerson(opp, HOME_T.seats[1]);
 for (const s of seats) if (!s.occ) { if (people.length % 6 === 0) await step(`사람을 만드는 중… ${people.length}/38`); const P = makePerson(randomPerson(pr)); seatPerson(P, s); people.push(P); npcs.push(P); }
 const specSpots = [[XS[0] + 0.75, ZS[1]], [XS[2] - 0.75, ZS[0]], [XS[3] + 0.7, ZS[2]], [XS[1] - 0.75, ZS[3]], [XS[2] + 0.75, ZS[2]], [XS[0] - 0.7, ZS[3]]];
 for (const [x, z] of specSpots) { const P = makePerson(randomPerson(pr)); P.pos.set(x, 0, z + (pr() - 0.5) * 0.3); const tn = tables.reduce((a, b) => a.c.distanceTo(P.pos) < b.c.distanceTo(P.pos) ? a : b); P.yaw = Math.atan2(tn.c.x - P.pos.x, tn.c.z - P.pos.z); people.push(P); npcs.push(P); }
+// enemy pool for the basement floors (hidden until a floor needs them): 7 shooters, 4 goban-shield bearers
+const enemies = [];
+for (let k = 0; k < 11; k++) {
+  const sh = k >= 7, o = randomPerson(pr);
+  Object.assign(o, sh ? { top: '#5a1d1d', sheen: '#c98272', pants: '#17161a', collar: null } : { top: '#1b1b21', sheen: '#7d84a6', pants: '#141418', collar: '#e2ddd4' });
+  const P = makePerson(o); P.enemy = true; P.shield = sh; P.away = true; P.alive = false; enemies.push(P); people.push(P);
+}
 crowdBuild();
 for (const P of npcs) { P.oblivious = Math.random() < 0.15; P.home = { seat: P.seat, pos: P.pos.clone(), yaw: P.yaw }; P.flee.speed = 2.4 + Math.random() * 1.4; }
 const TOTAL = npcs.length;
 
 // ================================================================ GAME STATE
 let now = 0, downCount = 0, shots = 0, hits = 0, startT = -1, ended = false;
+const MAXHP = 5;
+let floor = 0, floorDown = 0, floorTotal = 0, hp = MAXHP, invulnUntil = 0, transit = false, endMode = 'hall';
 const statusEl = $('status'), hintEl = $('hint'), toastEl = $('toast'), ammoEl = $('ammo'), crossEl = $('cross');
 const om = { b: new Int8Array(361), turn: 1, busy: false, wins: 0, losses: 0, over: false, meshes: [], aiAt: 0, resetAt: 0 };
-function hud() { statusEl.innerHTML = `<b>${downCount} / ${TOTAL}</b> 쓰러뜨림<br>오목 ${om.wins}승 ${om.losses}패`; }
+function hud() {
+  if (!floor) { statusEl.innerHTML = `<b>${downCount} / ${TOTAL}</b> 쓰러뜨림<br>오목 ${om.wins}승 ${om.losses}패`; return; }
+  statusEl.innerHTML = `<b>지하 ${floor}층</b> 적 ${floorDown} / ${floorTotal}<br><span class="hp">${'♥'.repeat(Math.max(0, hp))}<i>${'♥'.repeat(MAXHP - Math.max(0, hp))}</i></span>`;
+}
 let toastT = 0;
 function toast(msg) { toastEl.textContent = msg; toastEl.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => toastEl.style.opacity = 0, 1500); }
 let lastHint = '';
@@ -859,6 +885,10 @@ function tone(type, f0, f1, dur, vol) { const a = AC; if (!a || a.state !== 'run
 function noise(dur, f, vol, q = 1) { const a = AC; if (!a || a.state !== 'running') return; const n = a.createBufferSource(), b = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length); n.buffer = b; const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const g = a.createGain(); g.gain.value = vol; n.connect(bp).connect(g).connect(a.destination); n.start(); }
 const sTock = () => { tone('triangle', 2200, 700, 0.06, 0.3); noise(0.03, 3000, 0.25, 2); };
 const sFire = () => { noise(0.18, 1400, 0.35, 0.8); tone('sine', 900, 300, 0.15, 0.08); };
+const sEnemy = () => { noise(0.14, 900, 0.3, 0.8); tone('sawtooth', 520, 170, 0.12, 0.05); };
+const sHurt = () => { tone('square', 240, 80, 0.28, 0.14); noise(0.15, 400, 0.4, 0.7); };
+const sClack = () => { tone('triangle', 900, 300, 0.09, 0.35); noise(0.05, 1800, 0.35, 1.5); };
+const sStairs = () => { for (let i = 0; i < 4; i++) setTimeout(() => noise(0.06, 300 + i * 40, 0.25, 1), i * 140); };
 const sHit = () => { tone('sine', 160, 45, 0.3, 0.5); noise(0.12, 600, 0.4, 1); };
 
 // ================================================================ CHARACTER LOGIC
@@ -917,7 +947,7 @@ function collide(P) {
       else { const o = [[p.x - b.x0, -1, 0], [b.x1 - p.x, 1, 0], [p.z - b.z0, 0, -1], [b.z1 - p.z, 0, 1]].sort((a, c) => a[0] - c[0])[0]; p.x += o[1] * (o[0] + R); p.z += o[2] * (o[0] + R); }
     }
   }
-  for (const Q of people) if (Q !== P && Q.mode !== 'down') { const dx = p.x - Q.pos.x, dz = p.z - Q.pos.z, d = Math.hypot(dx, dz); if (d < 0.46 && d > 1e-6) { p.x = Q.pos.x + dx / d * 0.46; p.z = Q.pos.z + dz / d * 0.46; } }
+  for (const Q of people) if (Q !== P && Q.mode !== 'down' && !Q.away) { const dx = p.x - Q.pos.x, dz = p.z - Q.pos.z, d = Math.hypot(dx, dz); if (d < 0.46 && d > 1e-6) { p.x = Q.pos.x + dx / d * 0.46; p.z = Q.pos.z + dz / d * 0.46; } }
   p.x = clamp(p.x, -RX + 0.25, RX - 0.25); p.z = clamp(p.z, -RZ + 0.25, RZ - 0.25);
 }
 function moveWith(P, want, dt, faceVel) {
@@ -942,7 +972,7 @@ function fleeStep(P, dt) {
 }
 function alarmAround(p, radius) {
   for (const P of npcs) {
-    if (!P.alive) continue;
+    if (!P.alive || P.away) continue;
     const d = P.pos.distanceTo(p);
     if (d < radius) P.alarmAt = Math.min(P.alarmAt, now + d * 0.05 + Math.random() * 0.3);
     else if (!P.oblivious) P.alarmAt = Math.min(P.alarmAt, now + 0.8 + d * 0.15 + Math.random() * 1.5);
@@ -956,7 +986,12 @@ function knock(P, dir, at) {
   P.fallDir.set(dir.x, 0, dir.z).normalize(); if (!isFinite(P.fallDir.x)) P.fallDir.set(1, 0, 0);
   if (P.seat) { const ch = P.seat.chair; ch.tip = 0.001; ch.axis.set(P.fallDir.z, 0, -P.fallDir.x); ch.off.copy(P.fallDir); P.seat.occ = null; P.seat = null; }
   P.mode = 'down'; P.fall = 0; P.slide = 2.4; P.sFrom = P.s; P.vel.set(0, 0, 0);
-  downCount++; hits++; hud(); sHit(); burst(at, P.fallDir);
+  hits++; sHit(); burst(at, P.fallDir);
+  if (P.enemy) {
+    if (P.shield) P.shieldFall = { p0: P.shieldMesh.position.clone(), q0: P.shieldMesh.quaternion.clone(), t: 0 };
+    floorDown++; hud(); if (floorDown >= floorTotal) floorCleared(); return;
+  }
+  downCount++; hud();
   alarmAround(P.pos, 6);
   if (downCount >= TOTAL) setTimeout(finish, 1200);
 }
@@ -1137,11 +1172,12 @@ const ray = new THREE.Raycaster(), tmpS = new THREE.Sphere();
 function aimPoint() {
   const o = camera.position.clone(), d = aimDir.clone(); ray.set(o, d);
   let best = 30;
-  for (const P of npcs) { if (!P.alive) continue; for (const c of [P.capA, P.capM, P.capB]) { tmpS.set(c, 0.27); const hit = ray.ray.intersectSphere(tmpS, V()); if (hit) { const tt = hit.distanceTo(o); if (tt < best && tt > 1) best = tt; } } }
+  for (const P of allT) { if (!P.alive || P.away) continue; for (const c of [P.capA, P.capM, P.capB]) { tmpS.set(c, 0.27); const hit = ray.ray.intersectSphere(tmpS, V()); if (hit) { const tt = hit.distanceTo(o); if (tt < best && tt > 1) best = tt; } } }
+  for (const P of enemies) if (P.shield && P.alive && !P.away) { const h = ray.intersectObject(P.shieldMesh, false)[0]; if (h && h.distance < best && h.distance > 1) best = h.distance; } // the board stops the aim, not the body behind it
   return o.addScaledVector(d, best);
 }
 function fireOrb() {
-  const k = orbs.findIndex(o => o.ready); if (k < 0 || orbAppear < 0.9) return false;
+  const k = orbs.findIndex(o => o.ready); if (k < 0 || orbAppear < 0.9 || transit || player.mode !== 'stand') return false;
   const O = orbs[k]; O.ready = false; O.regen = 0.55; O.g.visible = false;
   const start = O.g.position.clone(), dir = aimPoint().sub(start).normalize();
   const g = orbObj(O.c); g.position.copy(start);
@@ -1162,16 +1198,21 @@ function stepProjectiles(dt) {
       const n = 4, stepv = pj.vel.clone().multiplyScalar(dt / n);
       for (let s = 0; s < n && pj.flying; s++) {
         pj.g.position.add(stepv); const p = pj.g.position;
-        for (const P of npcs) if (P.alive && distSeg(p, P.capA, P.capB) < 0.25) { knock(P, pj.vel.clone().normalize(), p.clone()); land(pj, pj.vel.clone().multiplyScalar(-0.06).add(V(0, 1.5, 0))); break; }
+        if (pj.enemy) {
+          if (player.mode === 'stand' && distSeg(p, player.capA, player.capB) < 0.24) { hurtPlayer(pj.vel); burst(p.clone(), pj.vel.clone().normalize().negate(), 0.6); land(pj, pj.vel.clone().multiplyScalar(-0.06).add(V(0, 1.2, 0))); }
+        } else {
+          for (const P of enemies) if (P.shield && P.alive && !P.away && shieldHit(P, p)) { burst(p.clone(), pj.vel.clone().normalize().negate(), 0.7); sClack(); land(pj, pj.vel.clone().multiplyScalar(-0.15).setY(1.6)); break; }
+          if (pj.flying) for (const P of allT) if (P.alive && !P.away && distSeg(p, P.capA, P.capB) < 0.25) { knock(P, pj.vel.clone().normalize(), p.clone()); land(pj, pj.vel.clone().multiplyScalar(-0.06).add(V(0, 1.5, 0))); break; }
+        }
         if (!pj.flying) break;
-        let hitT = false; for (const b of boxes) if (p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y < TABLE_Y + 0.05 && p.y > 0) hitT = true;
+        let hitT = false; for (const b of boxes) if (p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y < (b.h ?? TABLE_Y + 0.05) && p.y > 0) hitT = true;
         if (hitT || p.y < 0.03 || p.y > RH - 0.05 || Math.abs(p.x) > RX - 0.05 || Math.abs(p.z) > RZ - 0.05) { burst(p.clone(), pj.vel.clone().normalize().negate(), 0.5); sTock(); land(pj, pj.vel.clone().multiplyScalar(-0.12).setY(1)); }
       }
       if (pj.life > 2.5) { scene.remove(pj.g); projectiles.splice(i, 1); }
     } else {
       pj.vel.y -= 9.8 * dt; pj.g.position.addScaledVector(pj.vel, dt);
       const p = pj.g.position; p.x = clamp(p.x, -RX + 0.05, RX - 0.05); p.z = clamp(p.z, -RZ + 0.05, RZ - 0.05);
-      let floorY = 0.0145; for (const b of boxes) if (p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y > TABLE_Y - 0.05) floorY = TABLE_Y + 0.0145;
+      let floorY = 0.0145; for (const b of boxes) { const h = Math.min(b.h ?? TABLE_Y, RH - 0.1); if (p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y > h - 0.05) floorY = h + 0.0145; }
       pj.g.userData.sp.material.opacity = Math.max(0, pj.g.userData.sp.material.opacity - dt * 0.8);
       if (p.y <= floorY) { p.y = floorY; if (Math.abs(pj.vel.y) > 1.2) { pj.vel.y *= -0.35; pj.vel.x *= 0.6; pj.vel.z *= 0.6; sTock(); } else { pj.g.rotation.set(0, Math.random() * 6, 0); pj.g.userData.sp.visible = false; resting.push(pj.g); projectiles.splice(i, 1); if (resting.length > 150) scene.remove(resting.shift()); } }
     }
@@ -1276,7 +1317,7 @@ let tbState = '';
 function updateTouchUI() {
   if (!isTouch) return;
   const s = HOME_T.seats[0], near = player.mode === 'stand' && !s.occ && player.pos.distanceTo(s.pos) < 1.3;
-  const eLabel = ended || player.anim ? '' : player.mode === 'sit' ? '일어나기' : near ? '앉기' : '';
+  const eLabel = ended || transit || player.anim ? '' : player.mode === 'sit' ? '일어나기' : nearDoor() && doorOpen() ? '내려가기' : !floor && near ? '앉기' : '';
   const st = eLabel + '|' + (player.mode === 'stand' && !ended);
   if (st === tbState) return; tbState = st;
   tbE.textContent = eLabel; tbE.style.display = eLabel ? 'block' : 'none';
@@ -1301,10 +1342,17 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 function finish() {
   if (ended) return; ended = true;
   const t = Math.max(0, now - Math.max(0, startT)), mm = Math.floor(t / 60), ss = Math.floor(t % 60);
-  $('endstats').innerHTML = `${TOTAL}명 모두 쓰러뜨렸어요<br>걸린 시간 ${mm}분 ${String(ss).padStart(2, '0')}초 · 발사 ${shots}발 · 명중률 ${shots ? Math.round(hits / shots * 100) : 0}%`;
-  $('end').style.display = 'block'; try { document.exitPointerLock(); } catch (e) { }
+  endMode = 'hall';
+  showEnd('기원이 조용해졌어요', `${TOTAL}명 모두 쓰러뜨렸어요<br>걸린 시간 ${mm}분 ${String(ss).padStart(2, '0')}초 · 발사 ${shots}발 · 명중률 ${shots ? Math.round(hits / shots * 100) : 0}%<br>계단으로 내려가면 바둑알을 쏘는 적이 기다려요`, '다시 하기', true);
 }
+function showEnd(title, html, btn, down) {
+  $('endtitle').textContent = title; $('endstats').innerHTML = html; $('again').textContent = btn;
+  $('godown').style.display = down ? '' : 'none'; $('end').style.display = 'block'; try { document.exitPointerLock(); } catch (e) { }
+}
+$('godown').addEventListener('click', () => { $('end').style.display = 'none'; ended = false; goFloor(1); });
 $('again').addEventListener('click', () => {
+  if (endMode === 'dead') { $('end').style.display = 'none'; hp = MAXHP; goFloor(floor); return; }
+  setupFloor(0); hp = MAXHP;
   for (const s of seats) { s.occ = null; s.chair.tip = 0; s.chair.push = 0.14; s.chair.g.position.copy(s.pos); s.chair.g.rotation.set(0, s.yaw, 0); }
   for (const P of npcs) {
     P.alive = true; P.fleeing = false; P.alarmAt = Infinity; P.fall = 0; P.vel.set(0, 0, 0); P.amp = 0; P.tr = null; P.anim = null; P.flee.target = null;
@@ -1317,6 +1365,230 @@ $('again').addEventListener('click', () => {
   $('end').style.display = 'none';
 });
 
+// ================================================================ STAIRS + BASEMENT FLOORS
+// 1층 is the hall; 지하 1..10층 reuse the same footprint with a concrete basement shell, crates as cover and armed enemies.
+const allT = [...npcs, ...enemies];
+const hallBoxes = boxes.slice();
+const ROSTER = [null, [2, 0], [3, 0], [4, 0], [5, 0], [6, 0], [5, 1], [5, 2], [6, 2], [6, 3], [7, 4]]; // [shooters, shield bearers]
+// --- stairwell behind the doorway, shared by every floor
+const concTex = tex(noiseCanvas(256, 256, '#7a756d', 30, 0.04), [1, 1]);
+const stairMat = new THREE.MeshStandardMaterial({ map: concTex, color: '#a39d92', roughness: 0.9 });
+const lampMat = new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#ffd9a0', emissiveIntensity: 2.4 });
+const stepEdge = new THREE.MeshStandardMaterial({ color: '#d9cfbf', emissive: '#4a3a26', emissiveIntensity: 0.6, roughness: 0.6 });
+{
+  const g = new THREE.Group(); scene.add(g); const zw = -RZ - T, xl = DX - DW / 2 - 0.06, xr = DX + DW / 2 + 0.06;
+  M(new THREE.BoxGeometry(DW, 0.1, T + 0.02), stairMat, g, [DX, -0.05, -RZ - T / 2]);
+  M(new THREE.BoxGeometry(DW, 0.1, 0.5), stairMat, g, [DX, -0.05, zw - 0.25]);
+  for (let i = 0; i < 14; i++) M(new THREE.BoxGeometry(DW, 0.18, 0.27), stairMat, g, [DX, -(i + 1) * 0.18 - 0.09, zw - 0.5 - i * 0.27 - 0.135]);
+  for (let i = 0; i < 14; i++) M(new THREE.BoxGeometry(DW, 0.02, 0.04), stepEdge, g, [DX, -(i + 1) * 0.18 + 0.01, zw - 0.5 - i * 0.27 - 0.02]).castShadow = false; // light nosing so the steps read in the dark
+  bake(g);
+  for (const x of [xl, xr]) M(new THREE.BoxGeometry(0.12, 5, 4.7), stairMat, g, [x, DH - 2.5, zw - 2.35]);
+  M(new THREE.BoxGeometry(DW + 0.24, 0.1, 4.7), stairMat, g, [DX, DH + 0.05, zw - 2.35]);
+  M(new THREE.BoxGeometry(DW + 0.24, 5, 0.12), stairMat, g, [DX, DH - 2.5, zw - 4.7]);
+  for (const [z, y] of [[zw - 1.2, 1.3], [zw - 3.4, -0.6]]) M(new THREE.BoxGeometry(0.03, 0.12, 0.3), lampMat, g, [xr - 0.075, y, z]).castShadow = false;
+  const a = V(xl + 0.1, 0.92, zw - 0.4), b = V(xl + 0.1, 0.92 - 2.52, zw - 4.3), rail = M(new THREE.CylinderGeometry(0.02, 0.02, a.distanceTo(b), 10), mats.trim, g);
+  rail.position.lerpVectors(a, b, 0.5); rail.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
+  // door frame + floor plaque on the room side
+  for (const x of [DX - DW / 2 - 0.04, DX + DW / 2 + 0.04]) M(new THREE.BoxGeometry(0.08, DH, 0.06), mats.walnut, g, [x, DH / 2, -RZ + 0.02]);
+  M(new THREE.BoxGeometry(DW + 0.16, 0.08, 0.06), mats.walnut, g, [DX, DH + 0.04, -RZ + 0.02]);
+}
+const plaqueCv = cv(512, 160), plaqueTex = tex(plaqueCv);
+{ const m = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.3), new THREE.MeshBasicMaterial({ map: plaqueTex, toneMapped: false })); m.position.set(DX, DH + 0.32, -RZ + 0.012); scene.add(m); }
+function updatePlaque() {
+  const g = plaqueCv.getContext('2d'), open = doorOpen();
+  g.fillStyle = '#17130f'; g.fillRect(0, 0, 512, 160); g.strokeStyle = '#6a5a44'; g.lineWidth = 8; g.strokeRect(4, 4, 504, 152);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 54px "Noto Sans KR", sans-serif';
+  g.fillStyle = '#efe6d6'; g.fillText(floor ? `B${floor}` : '1F', 110, 82);
+  g.fillStyle = open ? '#7dff9a' : '#ff5a4a'; g.font = '800 70px "Noto Sans KR", sans-serif'; g.fillText(floor >= 10 ? '■' : '↓', 256, 80);
+  g.font = '800 46px "Noto Sans KR", sans-serif'; g.fillText(floor >= 10 ? '끝' : open ? `B${floor + 1}` : '잠김', 400, 82);
+  plaqueTex.needsUpdate = true;
+}
+// --- basement shell
+const baseG = new THREE.Group(); baseG.visible = false; scene.add(baseG);
+function crateCanvas() {
+  const c = wood(256, 256, { dark: '#6b4a2a', light: '#b08654', rings: 3, warp: 1.2, seed: 61 }), g = c.getContext('2d');
+  g.strokeStyle = 'rgba(40,24,12,.85)'; g.lineWidth = 22; g.strokeRect(11, 11, 234, 234);
+  g.lineWidth = 18; g.beginPath(); g.moveTo(20, 236); g.lineTo(236, 20); g.stroke(); return c;
+}
+const bmats = {
+  floor: new THREE.MeshStandardMaterial({ map: tex(noiseCanvas(512, 512, '#77736b', 34, 0.015), [RX * 2 / 3, RZ * 2 / 3]), roughness: 0.8 }),
+  wall: new THREE.MeshStandardMaterial({ map: tex(noiseCanvas(512, 512, '#9b968c', 26, 0.03), [4, 1.5]), roughness: 0.95 }),
+  ceil: new THREE.MeshStandardMaterial({ color: '#45423e', roughness: 1 }),
+  stripe: new THREE.MeshStandardMaterial({ color: '#d4aa22', roughness: 0.6 }),
+  lamp: new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#e6eeff', emissiveIntensity: 2.2 }),
+  crate: new THREE.MeshStandardMaterial({ map: tex(crateCanvas()), roughness: 0.8 }),
+};
+M(new THREE.PlaneGeometry(RX * 2, RZ * 2), bmats.floor, baseG, [0, 0, 0], [-Math.PI / 2, 0, 0]).castShadow = false;
+M(new THREE.BoxGeometry(RX * 2 + 1, 0.1, RZ * 2 + 1), bmats.ceil, baseG, [0, RH + 0.05, 0]).castShadow = false;
+{
+  const wb = (w, h, d, x, y, z) => M(new THREE.BoxGeometry(w, h, d), bmats.wall, baseG, [x, y, z]);
+  const xl = -RX - T, xr = RX + T, a = DX - DW / 2, b = DX + DW / 2;
+  wb(RX * 2 + T * 2, RH, T, 0, RH / 2, RZ + T / 2); wb(T, RH, RZ * 2, RX + T / 2, RH / 2, 0); wb(T, RH, RZ * 2, -RX - T / 2, RH / 2, 0);
+  wb(a - xl, RH, T, (xl + a) / 2, RH / 2, -RZ - T / 2); wb(xr - b, RH, T, (b + xr) / 2, RH / 2, -RZ - T / 2); wb(DW, RH - DH, T, DX, (DH + RH) / 2, -RZ - T / 2);
+  for (const x of [-3.6, 0, 3.6]) for (const z of [-4.4, 0, 4.4]) M(new THREE.BoxGeometry(1.4, 0.04, 0.14), bmats.lamp, baseG, [x, RH - 0.03, z]).castShadow = false;
+}
+const PIL = [[-2.8, -2.6], [2.8, -2.6], [-2.8, 2.6], [2.8, 2.6]];
+for (const [x, z] of PIL) { M(new THREE.BoxGeometry(0.6, RH, 0.6), bmats.wall, baseG, [x, RH / 2, z]); M(new THREE.BoxGeometry(0.62, 0.3, 0.62), bmats.stripe, baseG, [x, 0.15, z]); }
+const pilBoxes = PIL.map(([x, z]) => ({ x0: x - 0.3, x1: x + 0.3, z0: z - 0.3, z1: z + 0.3, h: RH }));
+const signCv = cv(1024, 512), signTex = tex(signCv);
+M(new THREE.PlaneGeometry(3.2, 1.6), new THREE.MeshStandardMaterial({ map: signTex, transparent: true, roughness: 0.9 }), baseG, [0, 1.75, RZ - 0.01], [0, Math.PI, 0]).castShadow = false;
+function drawSign(n) {
+  const g = signCv.getContext('2d'); g.clearRect(0, 0, 1024, 512);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = n >= 6 ? 'rgba(170,30,24,.85)' : 'rgba(235,228,214,.8)';
+  g.font = '900 330px "Noto Sans KR", sans-serif'; g.fillText(`B${n}`, 512, 220);
+  g.font = '800 70px "Noto Sans KR", sans-serif'; g.fillText(`지하 ${n}층`, 512, 450); signTex.needsUpdate = true;
+}
+const crateIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), bmats.crate, 40); crateIM.count = 0; crateIM.castShadow = crateIM.receiveShadow = true; crateIM.frustumCulled = false; baseG.add(crateIM);
+let baseBoxes = [];
+function layoutBasement(n) {
+  const r = mulberry32(900 + n * 17), o = new THREE.Object3D(); crateIM.count = 0; baseBoxes = [...pilBoxes];
+  const want = Math.min(13, 5 + n);
+  for (let k = 0; k < 400 && baseBoxes.length - PIL.length < want; k++) {
+    const x = Math.round((r() * 2 - 1) * (RX - 1.3) / 0.4) * 0.4, z = Math.round((r() * 2 - 1) * (RZ - 1.3) / 0.4) * 0.4;
+    const w = r() < 0.35 ? 1.6 : 0.8, h = r() < 0.5 ? 1.6 : 0.8, bx = { x0: x - w / 2, x1: x + w / 2, z0: z - 0.4, z1: z + 0.4, h };
+    if (bx.x1 > DX - 1.5 && bx.x0 < DX + 1.5 && bx.z0 < -RZ + 2.8) continue; // keep the stair landing clear
+    if (baseBoxes.some(q => bx.x0 < q.x1 + 0.95 && bx.x1 > q.x0 - 0.95 && bx.z0 < q.z1 + 0.95 && bx.z1 > q.z0 - 0.95)) continue; // walkable lanes
+    baseBoxes.push(bx);
+    for (let i = 0; i < w / 0.8; i++) for (let j = 0; j < h / 0.8; j++) { o.position.set(bx.x0 + 0.4 + i * 0.8, 0.4 + j * 0.8, z); o.rotation.set(0, (r() - 0.5) * 0.1, 0); o.updateMatrix(); crateIM.setMatrixAt(crateIM.count++, o.matrix); }
+  }
+  crateIM.instanceMatrix.needsUpdate = true;
+}
+// --- goban shields: board face (the grid) toward the player
+const shieldGeo = new THREE.BoxGeometry(0.6, 0.8, 0.14), shieldMats = [mats.gobanSide, mats.gobanSide, mats.gobanSide, mats.gobanSide, mats.gobanTop, mats.gobanSide];
+for (const P of enemies) if (P.shield) { const m = new THREE.Mesh(shieldGeo, shieldMats); m.castShadow = m.receiveShadow = true; m.visible = false; scene.add(m); P.shieldMesh = m; }
+const _sv = V(), _sq = new THREE.Quaternion();
+function shieldHit(P, p) { _sv.copy(p).sub(P.shieldMesh.position).applyAxisAngle(UP, -P.yaw); return Math.abs(_sv.x) < 0.33 && Math.abs(_sv.y) < 0.43 && Math.abs(_sv.z) < 0.11; }
+function shieldArms(P) {
+  for (const side of [1, -1]) { P.j['sh' + side].rotation.set(-1.25, 0, -side * 0.3); P.j['el' + side].rotation.set(-1.0, 0, 0); P.j['hd' + side].rotation.set(-0.3, -side * 1.2, 0); }
+}
+function updateShield(P, dt) {
+  const S = P.shieldMesh; S.visible = true;
+  if (!P.shieldFall) { S.position.copy(toWorld(P, 0, 1.32, 0.42)); S.quaternion.setFromAxisAngle(UP, P.yaw); return; } // face to waist covered: aim for the legs or get round it
+  const F = P.shieldFall; F.t = Math.min(1, F.t + dt / 0.55); const u = smooth(F.t);
+  S.position.lerpVectors(F.p0, V(F.p0.x + P.fallDir.x * 0.4, 0.06, F.p0.z + P.fallDir.z * 0.4), u * u);
+  S.quaternion.copy(F.q0).premultiply(_sq.setFromAxisAngle(V(P.fallDir.z, 0, -P.fallDir.x), u * Math.PI / 2));
+}
+// --- enemy behaviour
+const wrapA = a => ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+function fallStep(P, dt) {
+  P.fall = Math.min(1, P.fall + dt / 0.55); P.s = Math.max(0, P.sFrom - P.fall * 4);
+  P.pos.addScaledVector(P.fallDir, P.slide * dt); P.slide *= Math.exp(-dt * 4);
+  P.pos.x = clamp(P.pos.x, -RX + 0.3, RX - 0.3); P.pos.z = clamp(P.pos.z, -RZ + 0.3, RZ - 0.3);
+}
+function lineClear(a, b) {
+  const n = Math.ceil(a.distanceTo(b) / 0.25);
+  for (let i = 1; i < n; i++) { const x = L(a.x, b.x, i / n), z = L(a.z, b.z, i / n); for (const o of boxes) if ((o.h ?? 0) > 1.3 && x > o.x0 && x < o.x1 && z > o.z0 && z < o.z1) return false; }
+  return true;
+}
+function enemyStep(P, dt) {
+  const A = P.ai, to = player.pos.clone().sub(P.pos); to.y = 0; const d = to.length() || 1; to.divideScalar(d);
+  A.st -= dt; if (A.st <= 0) { A.st = 0.8 + Math.random() * 1.8; A.sd = Math.random() < 0.5 ? -1 : 1; }
+  A.los -= dt; if (A.los <= 0) { A.los = 0.25; A.seen = lineClear(P.pos, player.pos); }
+  A.blind = A.seen ? 0 : A.blind + dt;
+  const [r0, r1] = P.shield ? [1.8, 3.0] : [4.2, 7.5], want = V();
+  if (d > r1 || A.blind > 0.7) want.add(to); else if (d < r0) want.sub(to);
+  want.addScaledVector(V(to.z, 0, -to.x), A.sd * (A.blind > 0.7 ? 1.2 : P.shield ? 0.3 : 0.75)); // no line of sight: push in and round the cover
+  for (const b of boxes) { const cx = clamp(P.pos.x, b.x0, b.x1), cz = clamp(P.pos.z, b.z0, b.z1), dx = P.pos.x - cx, dz = P.pos.z - cz, q = Math.hypot(dx, dz); if (q < 0.8 && q > 1e-4) { want.x += dx / q * (0.8 - q) * 2.5; want.z += dz / q * (0.8 - q) * 2.5; } }
+  if (want.lengthSq() > 1e-4) want.normalize().multiplyScalar(A.speed * (d > r1 || A.blind > 0.7 ? 1 : 0.6));
+  moveWith(P, want, dt, false);
+  // shield bearers turn slowly, so you can get round the board
+  const dy = wrapA(Math.atan2(to.x, to.z) - P.yaw), turn = P.shield ? 1.3 + floor * 0.05 : 9;
+  P.yaw += clamp(dy, -turn * dt, turn * dt);
+  P.fireT = Math.max(0, P.fireT - dt);
+  if (transit || ended || player.mode !== 'stand') return;
+  A.cd -= dt;
+  if (A.cd <= 0 && d < 14 && Math.abs(dy) < 0.6) {
+    if (A.seen) { enemyFire(P, d); A.cd = A.rate * (0.8 + Math.random() * 0.5); } else A.cd = 0.3;
+  }
+}
+const enemyTrailMat = new THREE.MeshBasicMaterial({ color: '#ff4a36', transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
+function enemyFire(P, d) {
+  const n = floor, start = P.shield ? toWorld(P, -0.42, 1.4, 0.45) : toWorld(P, -0.22, 1.42, 0.5), speed = 11 + n * 0.7;
+  const tgt = player.pos.clone().add(V(0, 1.15, 0)).addScaledVector(player.vel, Math.max(0, n - 3) * 0.12 * d / speed);
+  const sp = Math.max(0.12, 0.75 - n * 0.06); tgt.add(V((Math.random() - 0.5) * 2 * sp, (Math.random() - 0.5) * sp, (Math.random() - 0.5) * 2 * sp));
+  const dir = tgt.sub(start).normalize(), c = Math.random() < 0.5 ? 1 : 2, g = orbObj(c);
+  g.position.copy(start); g.userData.sp.material.color.set('#ff4a36'); g.userData.sp.scale.setScalar(0.3);
+  const trail = new THREE.Mesh(trailGeo, enemyTrailMat); trail.scale.set(1.4, 1.4, 0.8); g.add(trail); g.lookAt(start.clone().add(dir));
+  projectiles.push({ g, trail, vel: dir.multiplyScalar(speed), life: 0, flying: true, c, enemy: true });
+  P.fireT = 0.25; sEnemy();
+}
+// --- player damage
+const dmgEl = $('dmg');
+function hurtPlayer(vel) {
+  if (now < invulnUntil || ended || transit || player.mode !== 'stand') return;
+  hp--; invulnUntil = now + 0.7; hud(); sHurt();
+  dmgEl.style.transition = 'none'; dmgEl.style.opacity = 1; requestAnimationFrame(() => { dmgEl.style.transition = ''; dmgEl.style.opacity = hp <= 1 ? 0.35 : 0; });
+  if (hp <= 0) playerDie(vel);
+}
+function playerDie(vel) {
+  player.mode = 'down'; player.fall = 0; player.sFrom = 0; player.s = 0; player.slide = 1.2; player.vel.set(0, 0, 0);
+  player.fallDir.set(vel.x, 0, vel.z).normalize(); if (!isFinite(player.fallDir.x)) player.fallDir.set(1, 0, 0);
+  ended = true; endMode = 'dead'; volleyQ = 0; try { document.exitPointerLock(); } catch (e) { }
+  setTimeout(() => { if (endMode === 'dead' && ended) showEnd('쓰러졌어요', `지하 ${floor}층 · 적 ${floorDown} / ${floorTotal} 쓰러뜨림<br>이 층부터 다시 도전할 수 있어요`, '다시 도전', false); }, 1600);
+}
+function floorCleared() {
+  updatePlaque();
+  if (floor >= 10) { setTimeout(victory, 1400); return; }
+  toast(`지하 ${floor}층 정리! 계단이 열렸어요`);
+}
+function victory() {
+  if (ended) return; ended = true; endMode = 'win';
+  const t = Math.max(0, now - Math.max(0, startT)), mm = Math.floor(t / 60), ss = Math.floor(t % 60);
+  showEnd('지하 10층까지 정복했어요', `걸린 시간 ${mm}분 ${String(ss).padStart(2, '0')}초 · 발사 ${shots}발 · 명중률 ${shots ? Math.round(hits / shots * 100) : 0}%`, '처음부터 다시', false);
+}
+// --- floors
+const nearDoor = () => player.mode === 'stand' && Math.abs(player.pos.x - DX) < 0.75 && player.pos.z < -RZ + 1.2;
+const doorOpen = () => floor < 10 && (floor === 0 || floorDown >= floorTotal);
+const fadeEl = $('fade');
+function goFloor(n) {
+  if (transit) return; transit = true; volleyQ = 0;
+  $('fadelabel').textContent = n ? `지하 ${n}층` : '1층'; fadeEl.classList.add('on'); sStairs();
+  setTimeout(() => { setupFloor(n); setTimeout(() => { fadeEl.classList.remove('on'); transit = false; }, 550); }, 650);
+}
+const RED = new THREE.Color('#ff7a5a');
+function floorLights(n) {
+  const k = n / 10;
+  hemi.intensity = n ? 0.34 - 0.14 * k : 0.45; hemi.color.set(n ? '#e4ebf5' : '#fff6ea');
+  key.intensity = n ? 1.4 - 0.55 * k : 2.1; key.color.set(n ? '#eef2ff' : '#fff2df').lerp(RED, n ? 0.1 + 0.55 * k : 0);
+  for (const l of rects) { l.intensity = n ? 2.0 - 0.8 * k : 2.4; l.color.set(n ? '#e6eeff' : '#fff1dc').lerp(RED, n ? 0.7 * k : 0); }
+  winL.intensity = n ? 0 : 2.2;
+  bmats.lamp.emissive.set('#e6eeff').lerp(RED, 0.75 * k);
+}
+function setupFloor(n) {
+  floor = n; const b = n > 0;
+  for (const o of hallObjs) o.visible = !b; baseG.visible = b;
+  for (const m of om.meshes) m.visible = !b; ghost.visible = false;
+  for (const P of npcs) P.away = b;
+  for (const pj of projectiles) scene.remove(pj.g); projectiles.length = 0;
+  for (const g of resting) scene.remove(g); resting.length = 0;
+  boxes.length = 0; if (b) { layoutBasement(n); boxes.push(...baseBoxes); } else boxes.push(...hallBoxes);
+  for (const P of enemies) { P.away = true; P.alive = false; if (P.shieldMesh) P.shieldMesh.visible = false; }
+  const [ns, nh] = b ? ROSTER[n] : [0, 0]; floorDown = 0; floorTotal = ns + nh;
+  const used = [V(DX, 0, -RZ + 1.5)];
+  const spot = () => {
+    for (let k = 0; k < 300; k++) {
+      const q = V((Math.random() * 2 - 1) * (RX - 0.8), 0, -1 + Math.random() * (RZ - 0.2));
+      if (boxes.some(o => q.x > o.x0 - 0.5 && q.x < o.x1 + 0.5 && q.z > o.z0 - 0.5 && q.z < o.z1 + 0.5) || used.some(u => u.distanceTo(q) < 1.3)) continue;
+      used.push(q); return q;
+    }
+    return V(0, 0, 4);
+  };
+  const roster = [...enemies.filter(e => !e.shield).slice(0, ns), ...enemies.filter(e => e.shield).slice(0, nh)];
+  roster.forEach((P, k) => {
+    Object.assign(P, { away: false, alive: true, mode: 'stand', s: 0, fall: 0, tr: null, anim: null, amp: 0, fireT: 0, shieldFall: null });
+    P.vel.set(0, 0, 0); P.pos.copy(spot()); P.yaw = Math.atan2(DX - P.pos.x, -RZ - P.pos.z);
+    P.ai = { cd: 1.8 + k * 0.4 + Math.random(), st: 0, sd: 1, los: 0, seen: false, blind: 0, speed: (P.shield ? 1.25 : 1.7) + n * 0.06, rate: P.shield ? 4.2 - n * 0.12 : 3.3 - n * 0.13 };
+  });
+  if (player.seat) { player.seat.occ = null; player.seat = null; }
+  Object.assign(player, { mode: 'stand', s: 0, fall: 0, tr: null, anim: null, reach: 0 }); player.vel.set(0, 0, 0);
+  player.pos.set(DX, 0, -RZ + 1.5); aimYaw = camYaw = Math.PI; aimPitch = -0.05; player.yaw = aimYaw + Math.PI;
+  camPos.set(DX + 0.5, 1.7, -RZ + 0.4);
+  floorLights(n); if (b) drawSign(n); updatePlaque();
+  ended = false; endMode = 'hall'; $('end').style.display = 'none'; invulnUntil = now + 1.5;
+  dmgEl.style.opacity = 0; hud();
+}
+updatePlaque();
+
 // ================================================================ LOOP
 hud();
 const clock = new THREE.Clock(), headW = V(), tilt = new THREE.Quaternion(), yq = new THREE.Quaternion();
@@ -1328,7 +1600,10 @@ renderer.setAnimationLoop(() => {
   const jm = Math.hypot(joy.x, joy.y), move = keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD || jm > 0.5;
   // ---- player
   if (player.mode === 'sit' && move && !player.anim && !ended) { startStand(player); aimYaw = camYaw; aimPitch = -0.05; }
-  if (ePressed) { ePressed = false; const s = HOME_T.seats[0]; if (player.mode === 'stand' && !s.occ && player.pos.distanceTo(s.pos) < 1.3) { startSit(player, s); try { document.exitPointerLock(); } catch (e) { } }
+  if (ePressed) { ePressed = false; const s = HOME_T.seats[0];
+    if (transit || (ended && endMode !== 'hall')) { }
+    else if (nearDoor()) { if (doorOpen()) { if (floor) hp = Math.min(MAXHP, hp + 2); goFloor(floor + 1); } else toast(floor >= 10 ? '여기가 맨 아래층이에요' : '적을 모두 쓰러뜨려야 내려갈 수 있어요'); }
+    else if (!floor && player.mode === 'stand' && !s.occ && player.pos.distanceTo(s.pos) < 1.3) { startSit(player, s); try { document.exitPointerLock(); } catch (e) { } }
     else if (player.mode === 'sit' && !player.anim && !ended) { startStand(player); aimYaw = camYaw; aimPitch = -0.05; } }
   if (player.tr) stepTr(player, dt);
   if (player.mode === 'stand') {
@@ -1336,24 +1611,23 @@ renderer.setAnimationLoop(() => {
     if (keys.KeyW) want.add(f); if (keys.KeyS) want.sub(f); if (keys.KeyD) want.add(r); if (keys.KeyA) want.sub(r);
     if (want.lengthSq()) want.normalize().multiplyScalar(keys.ShiftLeft || keys.ShiftRight ? 5 : 3);
     else if (jm > 0.15) want.addScaledVector(r, joy.x).addScaledVector(f, -joy.y).normalize().multiplyScalar(jm > 0.93 ? 5 : 3 * Math.min(1, jm / 0.8));
+    if (transit) want.set(0, 0, 0);
     player.yaw = lerpAngle(player.yaw, aimYaw + Math.PI, 1 - Math.exp(-dt * 14));
     moveWith(player, want, dt, false);
   }
+  if (player.mode === 'down') fallStep(player, dt);
   player.fireT = Math.max(0, player.fireT - dt);
   // ---- npcs
   for (const P of npcs) {
-    if (P.mode === 'down') {
-      P.fall = Math.min(1, P.fall + dt / 0.55); P.s = Math.max(0, P.sFrom - P.fall * 4);
-      P.pos.addScaledVector(P.fallDir, P.slide * dt); P.slide *= Math.exp(-dt * 4);
-      P.pos.x = clamp(P.pos.x, -RX + 0.3, RX - 0.3); P.pos.z = clamp(P.pos.z, -RZ + 0.3, RZ - 0.3);
-      continue;
-    }
+    if (P.away) continue;
+    if (P.mode === 'down') { fallStep(P, dt); continue; }
     if (!P.fleeing && now >= P.alarmAt) { P.fleeing = true; if (P.mode === 'sit') { if (P.anim) { const A = P.anim; P.anim = null; if (!A.done) { scene.remove(A.m); if (P === opp) { om.busy = false; om.aiAt = now + 0.3; } } else A.onEnd?.(); } startStand(P); } }
     if (P.tr) stepTr(P, dt);
     else if (P.mode === 'stand') { if (P.fleeing) fleeStep(P, dt); else moveWith(P, V(), dt, false); }
   }
+  for (const P of enemies) { if (P.away) continue; if (P.mode === 'down') fallStep(P, dt); else enemyStep(P, dt); }
   // ---- table life
-  for (const tb of tables) {
+  if (!floor) for (const tb of tables) {
     if (tb === HOME_T || now < tb.next) continue;
     tb.next = now + 3 + Math.random() * 9;
     const s = tb.seats[tb.turn - 1], P = s.occ;
@@ -1363,14 +1637,18 @@ renderer.setAnimationLoop(() => {
   }
   // ---- animate everyone
   for (const P of people) {
+    if (P.away) { if (!P.hid) { P.hid = true; P.root.position.set(0, -60, 0); P.root.updateMatrixWorld(true); } continue; }
+    P.hid = false;
     if (P.mode !== 'down') animStep(P, dt, t);
     yq.setFromAxisAngle(UP, P.yaw);
     if (P.mode === 'down') { const k = P.fall * P.fall; tilt.setFromAxisAngle(V(P.fallDir.z, 0, -P.fallDir.x), k * 1.5 + (P.fall >= 1 ? 0 : 0)); P.root.quaternion.multiplyQuaternions(tilt, yq); }
     else P.root.quaternion.copy(yq);
     P.root.position.copy(P.pos);
     pose(P, t);
-    if (P.alive && !P.isPlayer) { P.j.hips.getWorldPosition(P.capA); P.j.head.getWorldPosition(P.capB); P.capB.y += 0.1; P.capM.lerpVectors(P.capA, P.capB, 0.5); P.capA.y -= 0.25; }
+    if (P.shield && P.mode !== 'down') shieldArms(P);
+    if (P.alive) { P.j.hips.getWorldPosition(P.capA); P.j.head.getWorldPosition(P.capB); P.capB.y += 0.1; P.capM.lerpVectors(P.capA, P.capB, 0.5); P.capA.y -= P.shield ? 0.6 : 0.25; } // shield bearers: legs count, they're the way past the board
   }
+  for (const P of enemies) if (P.shield && !P.away) updateShield(P, dt);
   // ---- chairs
   for (const s of seats) {
     const ch = s.chair;
@@ -1385,8 +1663,8 @@ renderer.setAnimationLoop(() => {
     ch.g.position.copy(s.pos).addScaledVector(s.fwd, -ch.push);
   }
   // ---- omok timers
-  if (om.over && now >= om.resetAt) resetOmok();
-  if (!om.over && om.turn === 2 && !om.busy && now >= om.aiAt) aiTurn();
+  if (!floor && om.over && now >= om.resetAt) resetOmok();
+  if (!floor && !om.over && om.turn === 2 && !om.busy && now >= om.aiAt) aiTurn();
   for (let i = drops.length - 1; i >= 0; i--) { const d = drops[i]; d.t += dt / 0.28; const u = Math.min(1, d.t); d.m.position.y = L(d.y0, d.y1, u * u); if (u >= 1) { drops.splice(i, 1); d.done(); } }
   // ---- orbs
   const standing = player.mode === 'stand';
@@ -1425,11 +1703,12 @@ renderer.setAnimationLoop(() => {
   }
   updateHover();
   // ---- hints
-  if (ended) setHint('');
+  if (ended || transit) setHint('');
+  else if (nearDoor()) setHint(floor >= 10 ? '여기가 맨 아래층이에요' : doorOpen() ? `${isTouch ? '「내려가기」' : 'E'} — 계단 내려가기 (지하 ${floor + 1}층)` : '적을 모두 쓰러뜨리면 계단이 열려요');
   else if (isTouch && player.mode === 'sit') setHint(om.over ? '' : om.turn === 1 && !om.busy ? '흑 차례 · 판을 탭해 두세요 · 「일어나기」를 누르면 바둑알 발사' : '상대가 수를 생각하는 중…');
-  else if (isTouch && player.mode === 'stand') setHint(player.pos.distanceTo(HOME_T.seats[0].pos) < 1.3 && !HOME_T.seats[0].occ ? '「앉기」로 자리에 앉아 오목 계속' : '드래그로 조준 · 탭하면 한 발 · 왼쪽 조이스틱으로 이동 (끝까지 밀면 달리기)');
+  else if (isTouch && player.mode === 'stand') setHint(!floor && player.pos.distanceTo(HOME_T.seats[0].pos) < 1.3 && !HOME_T.seats[0].occ ? '「앉기」로 자리에 앉아 오목 계속' : '드래그로 조준 · 탭하면 한 발 · 왼쪽 조이스틱으로 이동 (끝까지 밀면 달리기)');
   else if (player.mode === 'sit') setHint(om.over ? '' : om.turn === 1 && !om.busy ? '흑 차례 · 판을 클릭해 두세요 · E 또는 WASD로 일어나면 바둑알 발사' : '상대가 수를 생각하는 중…');
-  else if (player.mode === 'stand') setHint(player.pos.distanceTo(HOME_T.seats[0].pos) < 1.3 && !HOME_T.seats[0].occ ? 'E — 자리에 앉아 오목 계속' : locked ? '왼쪽 클릭 한 발 · 오른쪽 클릭 일제 발사 · Shift 달리기' : '화면을 클릭하면 조준을 시작해요 (Esc로 해제)');
+  else if (player.mode === 'stand') setHint(!floor && player.pos.distanceTo(HOME_T.seats[0].pos) < 1.3 && !HOME_T.seats[0].occ ? 'E — 자리에 앉아 오목 계속' : locked ? '왼쪽 클릭 한 발 · 오른쪽 클릭 일제 발사 · Shift 달리기' : '화면을 클릭하면 조준을 시작해요 (Esc로 해제)');
   else setHint('');
   updateTouchUI();
   renderer.render(scene, camera);
