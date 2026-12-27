@@ -1197,9 +1197,17 @@ function stepBursts(dt) {
 
 // ================================================================ INPUT / CAMERA
 const keys = {}; let ePressed = false;
-addEventListener('keydown', e => { if (e.code === 'KeyE' && !e.repeat) ePressed = true; if (e.code === 'Space') e.preventDefault(); keys[e.code] = true; });
-addEventListener('keyup', e => { keys[e.code] = false; });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+// held-key state must never outlive a missed keyup: macOS drops keyups while Cmd is held,
+// and a context menu or tab switch swallows them, so clear everything on those.
+const clearKeys = () => { for (const k in keys) keys[k] = false; };
+addEventListener('keydown', e => {
+  if (e.metaKey) { clearKeys(); return; } // Cmd shortcuts: ignore, and don't trust held keys
+  if (e.code === 'KeyE' && !e.repeat) ePressed = true; if (e.code === 'Space') e.preventDefault(); keys[e.code] = true;
+});
+addEventListener('keyup', e => { keys[e.code] = false; if (e.key === 'Meta') clearKeys(); });
+addEventListener('blur', clearKeys);
+addEventListener('contextmenu', clearKeys, true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearKeys(); resetJoy(); } });
 const canvas = renderer.domElement;
 let camYaw = Math.PI + 0.35, camPitch = 0.5, camDist = 1.6, aimYaw = 0, aimPitch = 0, locked = false;
 const aimDir = V(0, 0, 1), camPos = V(), camLook = V(), mouse = new THREE.Vector2(-9, -9);
@@ -1255,8 +1263,10 @@ function joyAt(e) {
 }
 joyEl.addEventListener('pointerdown', e => { e.preventDefault(); ac(); joy.id = e.pointerId; try { joyEl.setPointerCapture(e.pointerId); } catch (err) { } joyAt(e); });
 joyEl.addEventListener('pointermove', e => { if (e.pointerId === joy.id) joyAt(e); });
-const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x = joy.y = 0; joyKnob.style.transform = ''; };
-joyEl.addEventListener('pointerup', joyEnd); joyEl.addEventListener('pointercancel', joyEnd);
+function resetJoy() { joy.id = null; joy.x = joy.y = 0; joyKnob.style.transform = ''; }
+const joyEnd = e => { if (e.pointerId === joy.id) resetJoy(); };
+joyEl.addEventListener('pointerup', joyEnd); joyEl.addEventListener('pointercancel', joyEnd); joyEl.addEventListener('lostpointercapture', joyEnd);
+addEventListener('blur', resetJoy);
 // touch buttons
 const tbE = $('tbE'), tbV = $('tbV');
 tbE.addEventListener('pointerdown', e => { e.preventDefault(); ac(); ePressed = true; });
